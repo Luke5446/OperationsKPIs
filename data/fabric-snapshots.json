@@ -35,13 +35,13 @@
   "2026-11": {
    "asAt": "2026-11-30",
    "takenAt": "2026-12-02T08:08:24.736Z",
-   "revisedAt": "2026-12-03T12:46:25.321Z",
+   "revisedAt": "2026-12-04T19:18:33.822Z",
    "final": false,
    "finalOn": "2026-12-07",
-   "cutM": 5936.19,
-   "cutGBP": 16979.46,
-   "cutLines": 317,
-   "cutWOs": 245,
+   "cutM": 5894.79,
+   "cutGBP": 16853.82,
+   "cutLines": 315,
+   "cutWOs": 244,
    "cutUnpriced": 0,
    "doneM": 5517.66,
    "doneGBP": 15321,
@@ -54,11 +54,11 @@
     "unpriced": 0,
     "assumedLines": 0,
     "assumedValue": 0,
-    "notValued": 15
+    "notValued": 13
    },
    "sources": {
-    "planner": "2026-12-03T11:26:52.475Z",
-    "cutlog": "2026-12-03T11:55:07.701Z",
+    "planner": "2026-12-04T12:54:39.501Z",
+    "cutlog": "2026-12-04T12:25:52.246Z",
     "stock": "2026-12-01T10:40:46.826Z",
     "prices": "planner page"
    }
