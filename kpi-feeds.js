@@ -20,7 +20,9 @@ const FEEDS={
   prices:['data/fabric-prices.json'],
   priceOverrides:['data/fabric-price-overrides.json'],
   ckwPrices:['data/clockwork-prices.json'],
-  snapshots:['data/fabric-snapshots.json']
+  snapshots:['data/fabric-snapshots.json'],
+  otif:['https://luke5446.github.io/SOPtracker/otif-log.json','https://raw.githubusercontent.com/Luke5446/SOPtracker/main/otif-log.json'],   // v1.6: the Order tracker's silent OTIF log
+  otifCustomers:['data/otif-customers.json']
 };
 /* The first month each feed replaces the figure typed into the sheet */
 const FEED_FROM={wo:'2026-09', clockwork:'2026-09', fabric:'2026-10', value:'2026-10'};   // value: on-shore £ = garments completed × Sage standard cost (the planner's list)
@@ -95,7 +97,9 @@ async function loadFeeds(opts){
     page:fetchFirst(FEEDS.plannerPage,false,opts.fetch).then(pricesFromPage),
     overrides:fetchFirst(rel(FEEDS.priceOverrides),true,opts.fetch),
     ckwPrices:fetchFirst(rel(FEEDS.ckwPrices),true,opts.fetch).then(j=>j&&j.prices?j.prices:j),
-    snapshots:fetchFirst(rel(FEEDS.snapshots),true,opts.fetch)
+    snapshots:fetchFirst(rel(FEEDS.snapshots),true,opts.fetch),
+    otif:fetchFirst(FEEDS.otif,true,opts.fetch),
+    otifCustomers:fetchFirst(rel(FEEDS.otifCustomers),true,opts.fetch)
   };
   const keys=Object.keys(jobs), results=await Promise.allSettled(keys.map(k=>jobs[k]));
   const got={}, status={};
@@ -105,6 +109,8 @@ async function loadFeeds(opts){
     cutlog:got.cutlog&&Array.isArray(got.cutlog.entries)?got.cutlog:null,
     stock:got.stock&&Array.isArray(got.stock.bookedPOs)?got.stock:null,
     snapshots:got.snapshots&&got.snapshots.months?got.snapshots.months:{},
+    otif:got.otif&&got.otif.orders?got.otif:null,
+    otifCustomers:got.otifCustomers||{nhsp:[]},
     status, loaded:true
   };
   if(!F.planner&&got.planner)status.planner='unexpected shape';
@@ -118,7 +124,7 @@ async function loadFeeds(opts){
   F.ckwPrices=up(got.ckwPrices);
   // Sage standard cost £ per garment, by stock code, as pasted on the planner's KPI tab and published with it
   const sc=F.planner&&F.planner.stdCosts; F.stdCosts=up(sc&&sc.costs); F.finishAdd=sc&&sc.finishAdd>=0?+sc.finishAdd:1; F.stdCostsAt=(sc&&sc.pastedAt)||null;
-  F.savedAt={planner:F.planner&&F.planner.savedAt,cutlog:F.cutlog&&F.cutlog.savedAt,stock:F.stock&&F.stock.savedAt};
+  F.savedAt={planner:F.planner&&F.planner.savedAt,cutlog:F.cutlog&&F.cutlog.savedAt,stock:F.stock&&F.stock.savedAt,otif:F.otif&&F.otif.savedAt};
   return F;
 }
 
@@ -291,6 +297,55 @@ function computeFacts(F,today){
   return FACTS;
 }
 
-const KPI={FEEDS,FEED_FROM,CUTLOG_FROM,SETTLE_DAYS,d2s,lastDay,lastWorkingDay,isWorkingDay,bankHolidays,addWorkingDays,nextMonth,monthOf,finalOn,ukDate,todayUK,fetchFirst,pricesFromPage,loadFeeds,brandOf,makePriceFor,makeCkwPriceFor,makeStdCostFor,cutMetres,cutByMonth,doneByMonth,wipAt,fabricMonth,computeFacts};
+/* ---------- OTIF from the Order tracker's log (v1.6, 14 Dec 2026) ----------
+   otif-log.json, published by the Order tracker's editor PC with its daily paste. Per order (orders{}):
+   co T|O, so, ac (customer account), od (order date), p0 (promised date when first seen – the measure,
+   never moved by later date changes; pc counts the changes), fs (first seen), em (embroidery / transfer),
+   np (cannot part ship), lt {on, why[main reason first], st (goods on the shelf that day), ln, q} the
+   day it first went past p0, ds (goods on the shelf on the due day: 1/0), dn {on, how} the day it left
+   the live list, ot 1 = closed without ever being late. Older closed orders are rolled up in
+   months[m][co] = {n, ot, why{}, band{b:[n,ot]}, emb[n,ot], ds[late, lateWithStock], acct{ac:[n,ot]}}. */
+const OTIF_WHY={hold:'On hold',nopo:'No PO raised',cont:'Clockwork container',po:'Supplier PO',sm:'Needs a works order',wo:'In production',emb:'Embroidery / transfer',bookin:'Awaiting Sage book-in',stock:'In stock, not picked',other:'Other'};
+const OTIF_WHY_ORDER=['stock','emb','wo','sm','po','cont','nopo','bookin','hold','other'];
+const OTIF_BAND={nd:'Next day','5d':'Up to 5 days','10wd':'Up to 10 working days','1m':'Up to a month','1m+':'Over a month','?':'No dates'};
+const OTIF_BAND_ORDER=['nd','5d','10wd','1m','1m+','?'];
+const otifBand=e=>{const a=e.od&&new Date(e.od+'T00:00:00'),b=e.p0&&new Date(e.p0+'T00:00:00');if(!a||!b||isNaN(a)||isNaN(b))return '?';const n=Math.round((b-a)/86400000);return n<=1?'nd':n<=5?'5d':n<=14?'10wd':n<=31?'1m':'1m+';};
+/* NHSP = accounts listed in data/otif-customers.json, or any account code starting NHS */
+const makeIsNhsp=F=>{const set=new Set(((F.otifCustomers&&F.otifCustomers.nhsp)||[]).map(a=>String(a).toUpperCase()));return ac=>{const a=String(ac||'').toUpperCase();return set.has(a)||/^NHS/.test(a);};};
+const otifBlank=()=>({n:0,ot:0,why:{},band:{},emb:[0,0],nhsp:[0,0],ds:[0,0],acct:{}});
+function otifAdd(c,n,ot,why,band,em,nhsp,dsLate,dsStock,ac){
+  c.n+=n;c.ot+=ot;
+  if(why)Object.keys(why).forEach(w=>{c.why[w]=(c.why[w]||0)+why[w];});
+  if(band)Object.keys(band).forEach(b=>{c.band[b]=c.band[b]||[0,0];c.band[b][0]+=band[b][0];c.band[b][1]+=band[b][1];});
+  c.emb[0]+=em[0];c.emb[1]+=em[1];c.nhsp[0]+=nhsp[0];c.nhsp[1]+=nhsp[1];c.ds[0]+=dsLate;c.ds[1]+=dsStock;
+  if(ac)Object.keys(ac).forEach(a=>{c.acct[a]=c.acct[a]||[0,0];c.acct[a][0]+=ac[a][0];c.acct[a][1]+=ac[a][1];});
+}
+/* Orders that closed in month m (left the live list), by company and for the group */
+function otifMonth(F,m){
+  const log=F.otif; if(!log)return null;
+  const isN=makeIsNhsp(F); const out={T:otifBlank(),O:otifBlank(),G:otifBlank()}; let any=false;
+  const agg=(log.months||{})[m]||{};
+  ['T','O'].forEach(co=>{const a=agg[co];if(!a)return;any=true;
+    const nh=[0,0];Object.keys(a.acct||{}).forEach(ac=>{if(isN(ac)){nh[0]+=a.acct[ac][0];nh[1]+=a.acct[ac][1];}});
+    otifAdd(out[co],a.n,a.ot,a.why,a.band,a.emb||[0,0],nh,(a.ds||[0,0])[0],(a.ds||[0,0])[1],a.acct);});
+  Object.keys(log.orders||{}).forEach(k=>{const e=log.orders[k];if(!e.dn||e.dn.on.slice(0,7)!==m)return;any=true;
+    const ot=e.ot?1:0,w={},b={},ac={};if(!ot){w[(e.lt&&e.lt.why&&e.lt.why[0])||'other']=1;}b[otifBand(e)]=[1,ot];ac[e.ac||'?']=[1,ot];
+    otifAdd(out[e.co]||out.T,1,ot,w,b,e.em?[1,ot]:[0,0],isN(e.ac)?[1,ot]:[0,0],ot?0:1,(!ot&&e.ds===1)?1:0,ac);});
+  ['T','O'].forEach(co=>{const c=out[co];otifAdd(out.G,c.n,c.ot,c.why,c.band,c.emb,c.nhsp,c.ds[0],c.ds[1],c.acct);});
+  ['T','O','G'].forEach(co=>{const c=out[co];c.late=c.n-c.ot;c.otif=c.n?c.ot/c.n:null;});
+  return any?out:null;
+}
+/* Orders late right now (past their original promised date and still on the live list), by company, with reasons */
+function otifOpen(F){
+  const log=F.otif; if(!log)return null;
+  const isN=makeIsNhsp(F); const out={T:{live:0,late:0,why:{},nhsp:0,stock:0},O:{live:0,late:0,why:{},nhsp:0,stock:0}};
+  Object.keys(log.orders||{}).forEach(k=>{const e=log.orders[k];if(e.dn)return;const c=out[e.co]||out.T;c.live++;
+    if(e.lt){c.late++;const w=(e.lt.why&&e.lt.why[0])||'other';c.why[w]=(c.why[w]||0)+1;if(isN(e.ac))c.nhsp++;if(e.lt.st)c.stock++;}});
+  return out;
+}
+/* The months the log covers, oldest first */
+function otifMonths(F){const log=F.otif;if(!log)return[];const s=new Set(Object.keys(log.months||{}));Object.keys(log.orders||{}).forEach(k=>{const e=log.orders[k];if(e.dn)s.add(e.dn.on.slice(0,7));});return[...s].sort();}
+
+const KPI={FEEDS,FEED_FROM,CUTLOG_FROM,SETTLE_DAYS,d2s,lastDay,lastWorkingDay,isWorkingDay,bankHolidays,addWorkingDays,nextMonth,monthOf,finalOn,ukDate,todayUK,fetchFirst,pricesFromPage,loadFeeds,brandOf,makePriceFor,makeCkwPriceFor,makeStdCostFor,cutMetres,cutByMonth,doneByMonth,wipAt,fabricMonth,computeFacts,OTIF_WHY,OTIF_WHY_ORDER,OTIF_BAND,OTIF_BAND_ORDER,otifBand,makeIsNhsp,otifMonth,otifOpen,otifMonths};
 if(typeof module!=='undefined'&&module.exports)module.exports=KPI; else root.KPI=KPI;
 })(typeof globalThis!=='undefined'?globalThis:this);
