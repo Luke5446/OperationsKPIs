@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Tibard &amp; Oliver Harvey — Operations KPIs</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-<script src="kpi-feeds.js?v=2026-11-06b"></script>
+<script src="kpi-feeds.js?v=2026-12-14"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -111,6 +111,22 @@ tbody tr[data-go]{cursor:pointer}
 .panel .meta{font-size:.74rem;color:var(--muted);font-weight:600}
 .panel .chart-wrap{position:relative;height:280px}
 .panel.wide{grid-column:1/-1}
+.otif{font-size:.8rem;color:var(--ink)}
+.otif .grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:12px}
+.otif .box{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--tagbg)}
+.otif .box h4{font-size:.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.03em;color:var(--muted);margin:0 0 6px}
+.otif .big{font-family:'Archivo',sans-serif;font-weight:800;font-size:1.5rem;line-height:1.05}
+.otif .big.bad{color:var(--brand-red)}
+.otif .sub{color:var(--muted);font-size:.74rem;margin-top:2px}
+.otif table{width:100%;border-collapse:collapse;font-size:.78rem}
+.otif th,.otif td{padding:4px 6px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}
+.otif th{font-size:.66rem;text-transform:uppercase;letter-spacing:.03em;color:var(--muted);font-weight:700}
+.otif td.num,.otif th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.otif .bar{height:8px;border-radius:4px;background:var(--line);position:relative;min-width:60px}
+.otif .bar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--tibard)}
+.otif .bar i.oh{background:var(--oh)}
+.otif .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.otif .empty{color:var(--muted);font-size:.8rem;padding:6px 0}
 .panel.wide .chart-wrap{height:250px}
 .panel.tall .chart-wrap{height:320px}
 
@@ -208,6 +224,10 @@ footer{max-width:1180px;margin:0 auto;padding:0 18px 40px;font-size:.78rem;color
     <div class="panel" id="pOtif">
       <div class="panel-head"><h3>On-time in full (OTIF)</h3><span class="meta">Target 95%</span></div>
       <div class="chart-wrap"><canvas id="chOtif"></canvas></div>
+    </div>
+    <div class="panel wide" id="pOtifLive">
+      <div class="panel-head"><h3>OTIF from the Order tracker</h3><span class="meta" id="otifLiveMeta">Daily log · measured against the promised date the order was first seen with · reasons from the tracker</span></div>
+      <div id="otifLive" class="otif"></div>
     </div>
     <div class="panel" id="pWh">
       <div class="panel-head"><h3>Warehouse despatch volumes</h3><span class="meta">Orders &amp; DPD consignments</span></div>
@@ -393,6 +413,7 @@ function feedBadge(){
   if(FEED.planner)parts.push('Planner '+fmtStamp(FEED.savedAt.planner)); else bad.push('production planner');
   if(FEED.cutlog)parts.push('Cut log '+fmtStamp(FEED.savedAt.cutlog)); else bad.push('cutting log');
   if(FEED.stock)parts.push('Stock plan '+fmtStamp(FEED.savedAt.stock)); else bad.push('stock planner');
+  if(FEED.otif)parts.push('OTIF log '+fmtStamp(FEED.savedAt.otif));   // v1.6: the Order tracker's log is optional – its panel says when it is missing
   el.className='src-badge '+(bad.length?'warn':'live');
   el.textContent=bad.length?('⚠ '+bad.join(', ')+' unavailable · sheet figures shown'+(parts.length?' · '+parts.join(' · '):'')+(FEED.status.compute?' · '+FEED.status.compute:'')):parts.join(' · ');
   el.title='Fabric £/m from: '+FEED.priceSrc+' · Standard costs: '+(Object.keys(FEED.stdCosts||{}).length?Object.keys(FEED.stdCosts).length+' codes from the planner, pasted '+fmtDay(FEED.stdCostsAt):'none on the planner yet');
@@ -459,8 +480,10 @@ function renderCards(d){
   // 7 Group OTIF (weighted by orders)
   const wOtif=dd=>{const to=get(dd,'Tibard','Warehouse','Orders Despatched'),tp=get(dd,'Tibard','Warehouse','OTIF %'),oo=get(dd,'Oliver Harvey','Warehouse','Orders Despatched'),op=get(dd,'Oliver Harvey','Warehouse','OTIF %');
     if(to===null||tp===null||oo===null||op===null)return null;return (to*tp+oo*op)/(to+oo);};
-  const tibP=get(d,'Tibard','Warehouse','OTIF %'),ohP=get(d,'Oliver Harvey','Warehouse','OTIF %'), go=wOtif(d);
-  cards.push({label:'Group OTIF',go:'pOtif',value:v(go,pct),sub:'on time in full · target 95%',warn:go!==null&&go<0.95,
+  let tibP=get(d,'Tibard','Warehouse','OTIF %'),ohP=get(d,'Oliver Harvey','Warehouse','OTIF %'), go=wOtif(d), goSub='on time in full · target 95%';
+  const ol=go===null?otifLog(d):null;   // v1.6: no sheet figure yet (the open month) – show the Order tracker log's figure, marked as such
+  if(ol&&ol.G.n){go=ol.G.otif;tibP=ol.T.otif;ohP=ol.O.otif;goSub='from the Order tracker log · '+num(ol.G.n)+' orders closed'+(isCur?' so far':'')+' · target 95%';}
+  cards.push({label:'Group OTIF',go:ol&&ol.G.n?'pOtifLive':'pOtif',value:v(go,pct),sub:goSub,warn:go!==null&&go<0.95,
     deltas:deltaHTML(go,wOtif(pm),pmL,{pctPoints:true})+deltaHTML(go,wOtif(ya),'vs LY',{pctPoints:true}),
     split:brandSplit(tibP,ohP,pct)});
 
@@ -495,7 +518,7 @@ function backToTile(id){
   const c=cards.find(x=>x.dataset.label===lastTile[id])||cards[0];
   c.scrollIntoView({behavior:'smooth',block:'start'});flash(c);try{c.focus({preventScroll:true});}catch(e){}
 }
-const PANEL_TILE={pOn:'On-Shore Production',pWo:'Works Orders',pCkw:'Clockwork Stock Bought In',pStock:'Stock Valuation',pFab:'Fabric Cut',pWh:'Orders Despatched',pOtif:'Group OTIF'};
+const PANEL_TILE={pOn:'On-Shore Production',pWo:'Works Orders',pCkw:'Clockwork Stock Bought In',pStock:'Stock Valuation',pFab:'Fabric Cut',pWh:'Orders Despatched',pOtif:'Group OTIF',pOtifLive:'Group OTIF'};
 (function wireBackToTile(){
   if(window.matchMedia&&matchMedia('(hover: hover) and (pointer: fine)').matches)document.body.classList.add('mouse');
   document.querySelectorAll('.panel[id]').forEach(p=>{
@@ -609,6 +632,45 @@ function renderCharts(sel){
   ]},options:{maintainAspectRatio:false,interaction:{mode:'index',intersect:false},scales:{x:{stacked:true,grid:{display:false}},y:{stacked:true,grid,ticks:{callback:v=>num(v)}}},plugins:{legend,tooltip:{callbacks:{label:c=>c.dataset.label+': '+(c.raw!==null?num(c.raw):'—')}}}}});
 }
 
+/* ================ OTIF from the Order tracker's log (v1.6) ================
+   The tracker's editor PC logs every live order from its daily Sage paste and publishes otif-log.json.
+   An order is measured against the promised date it was first seen with, so a date moved in Sage later
+   does not hide a late order. Closed = left the live list (despatched in full or cancelled). */
+const otifLog=m=>FEED.loaded&&FEED.otif?KPI.otifMonth(FEED,m):null;
+function renderOtifLive(d){
+  const el=document.getElementById('otifLive'),meta=document.getElementById('otifLiveMeta'); if(!el)return;
+  if(!FEED.loaded){el.innerHTML='<div class="empty">Reading the Order tracker log…</div>';return;}
+  if(!FEED.otif){el.innerHTML='<div class="empty">The Order tracker log is not available (otif-log.json). It is published by the tracker\'s editor PC with the daily paste; the first publish after tracker v2.26 creates it.</div>';return;}
+  const o=KPI.otifMonth(FEED,d), open=KPI.otifOpen(FEED), start=FEED.otif.start, isCur=d===curMonth();
+  meta.textContent=`Daily log from ${fmtDay(start)} · published ${fmtStamp(FEED.savedAt.otif)} · measured against the promised date the order was first seen with`;
+  if(!o){el.innerHTML=`<div class="empty">No orders closed in ${fmtMonth(d)} in the log${start&&d<start.slice(0,7)?' (it began on '+fmtDay(start)+')':''}.</div>`+(isCur&&open?openHTML(open):'');return;}
+  const p=x=>x===null||x===undefined?'—':pct(x);
+  const brandBox=(label,c,cls)=>`<div class="box"><h4>${label}</h4><div class="big ${c.otif!==null&&c.otif<0.95?'bad':''}">${p(c.otif)}</div><div class="sub"><b>${num(c.ot)}</b> of <b>${num(c.n)}</b> orders on time in full${isCur?' so far':''} · <b>${num(c.late)}</b> late</div></div>`;
+  let h=`<div class="grid3">${brandBox('Tibard',o.T)}${brandBox('Oliver Harvey',o.O)}${brandBox('Group',o.G)}</div>`;
+  const bar=(n,tot,cls)=>`<div class="bar"><i class="${cls||''}" style="width:${tot?Math.round(100*n/tot):0}%"></i></div>`;
+  // why late: share of the month's late orders, group-wide, with the brand counts
+  const whys=KPI.OTIF_WHY_ORDER.filter(w=>(o.G.why[w]||0)>0);
+  const whyRows=whys.map(w=>`<tr><td>${KPI.OTIF_WHY[w]}</td><td style="width:34%">${bar(o.G.why[w],o.G.late)}</td><td class="num">${pct(o.G.late?o.G.why[w]/o.G.late:0)}</td><td class="num">${num(o.T.why[w]||0)}</td><td class="num">${num(o.O.why[w]||0)}</td></tr>`).join('');
+  const whyTbl=`<div><h4 style="font-size:.68rem;text-transform:uppercase;letter-spacing:.03em;color:var(--muted);margin:0 0 6px">Why orders were late · ${num(o.G.late)} late order${o.G.late===1?'':'s'}</h4>
+    <table><thead><tr><th>Reason the tracker saw on the day it went late</th><th></th><th class="num">Share</th><th class="num">Tibard</th><th class="num">OH</th></tr></thead><tbody>${whyRows||'<tr><td colspan="5" class="empty">No late orders</td></tr>'}</tbody></table>
+    <div class="sub" style="margin-top:6px">${num(o.G.ds[1])} of the ${num(o.G.late)} late orders had every line on the shelf on the due day (a picking / stores miss), ${o.G.late?pct(o.G.ds[1]/o.G.late):'—'}.</div></div>`;
+  // splits: NHSP, EMB, lead-time band
+  const splitRow=(label,c,tot)=>`<tr><td>${label}</td><td class="num">${num(c[0])}</td><td class="num">${num(c[0]-c[1])}</td><td class="num"><b>${c[0]?pct(c[1]/c[0]):'—'}</b></td></tr>`;
+  const other=[o.G.n-o.G.nhsp[0],o.G.ot-o.G.nhsp[1]], plain=[o.G.n-o.G.emb[0],o.G.ot-o.G.emb[1]];
+  const bands=KPI.OTIF_BAND_ORDER.filter(b=>o.G.band[b]&&o.G.band[b][0]>0).map(b=>splitRow(KPI.OTIF_BAND[b],o.G.band[b])).join('');
+  const splitTbl=`<div><h4 style="font-size:.68rem;text-transform:uppercase;letter-spacing:.03em;color:var(--muted);margin:0 0 6px">Who and what · group</h4>
+    <table><thead><tr><th></th><th class="num">Orders</th><th class="num">Late</th><th class="num">OTIF</th></tr></thead><tbody>
+    ${splitRow('NHSP',o.G.nhsp)}${splitRow('All other customers',other)}
+    ${splitRow('Embroidery / transfer orders',o.G.emb)}${splitRow('Plain stock orders',plain)}
+    <tr><th colspan="4" style="padding-top:8px">By the lead time the order was given (promised date − order date)</th></tr>${bands}</tbody></table></div>`;
+  h+=`<div class="cols">${whyTbl}${splitTbl}</div>`;
+  if(isCur&&open)h+=openHTML(open);
+  el.innerHTML=h;
+  function openHTML(op){const T=op.T,O=op.O,late=T.late+O.late,live=T.live+O.live;const why={};[T,O].forEach(c=>Object.keys(c.why).forEach(w=>{why[w]=(why[w]||0)+c.why[w];}));
+    const top=KPI.OTIF_WHY_ORDER.filter(w=>why[w]).map(w=>`${KPI.OTIF_WHY[w]} <b>${num(why[w])}</b>`).join(' · ');
+    return `<div class="sub" style="margin-top:12px;padding-top:8px;border-top:1px dashed var(--line)"><b>Open now:</b> ${num(late)} of ${num(live)} live orders are past their promised date (Tibard ${num(T.late)} · OH ${num(O.late)}; NHSP ${num(T.nhsp+O.nhsp)}; ${num(T.stock+O.stock)} with the goods on the shelf)${top?' · '+top:''}. These count in the month they finally ship.</div>`;}
+}
+
 function renderDetail(d){
   const pm=prevMonth(d),ya=yearAgo(d);
   const G=(b,a,m)=>dd=>get(dd,b,a,m);
@@ -652,6 +714,15 @@ function renderDetail(d){
       ['OH late orders',G('Oliver Harvey','Warehouse','Late Orders'),'num'],
       ['DPD consignments',G('Group','Warehouse','DPD Consignments'),'num'],
       ['DPD cartons',G('Group','Warehouse','DPD Cartons'),'num']]],
+    ['OTIF (Order tracker log)','pOtifLive',[
+      ['Group OTIF (log)',dd=>{const o=otifLog(dd);return o?o.G.otif:null;},'pct'],
+      ['Tibard OTIF (log)',dd=>{const o=otifLog(dd);return o?o.T.otif:null;},'pct'],
+      ['OH OTIF (log)',dd=>{const o=otifLog(dd);return o?o.O.otif:null;},'pct'],
+      ['Orders closed (log)',dd=>{const o=otifLog(dd);return o?o.G.n:null;},'num'],
+      ['Late orders (log)',dd=>{const o=otifLog(dd);return o?o.G.late:null;},'num'],
+      ['Late with stock on the shelf (stores)',dd=>{const o=otifLog(dd);return o?o.G.ds[1]:null;},'num'],
+      ['NHSP OTIF (log)',dd=>{const o=otifLog(dd);return o&&o.G.nhsp[0]?o.G.nhsp[1]/o.G.nhsp[0]:null;},'pct'],
+      ['EMB / transfer OTIF (log)',dd=>{const o=otifLog(dd);return o&&o.G.emb[0]?o.G.emb[1]/o.G.emb[0]:null;},'pct']]],
     ['Stock','pStock',[
       ['Tibard stock valuation',G('Tibard','Stock','Stock Valuation £'),'gbp'],
       ['OH stock valuation',G('Oliver Harvey','Stock','Stock Valuation £'),'gbp']]],
@@ -674,7 +745,7 @@ function render(){
   document.getElementById('dtMonth').textContent=fmtMonth(d);
   const win=windowFor(d);
   document.querySelectorAll('.range').forEach(el=>el.textContent=win.length>1?fmtMonth(win[0])+' – '+fmtMonth(win[win.length-1]):fmtMonth(d));
-  renderCards(d);renderCharts(d);renderDetail(d);feedBadge();
+  renderCards(d);renderCharts(d);renderOtifLive(d);renderDetail(d);feedBadge();
 }
 
 async function loadDashboard(url){
