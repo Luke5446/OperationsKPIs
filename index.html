@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Tibard &amp; Oliver Harvey — Operations KPIs</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-<script src="kpi-feeds.js?v=2026-12-14"></script>
+<script src="kpi-feeds.js?v=2026-12-15"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -641,12 +641,16 @@ function renderOtifLive(d){
   const el=document.getElementById('otifLive'),meta=document.getElementById('otifLiveMeta'); if(!el)return;
   if(!FEED.loaded){el.innerHTML='<div class="empty">Reading the Order tracker log…</div>';return;}
   if(!FEED.otif){el.innerHTML='<div class="empty">The Order tracker log is not available (otif-log.json). It is published by the tracker\'s editor PC with the daily paste; the first publish after tracker v2.26 creates it.</div>';return;}
-  const o=KPI.otifMonth(FEED,d), open=KPI.otifOpen(FEED), start=FEED.otif.start, isCur=d===curMonth();
+  let o=KPI.otifMonth(FEED,d), m=d, note='';
+  const open=KPI.otifOpen(FEED), start=FEED.otif.start;
+  // a month before the log began has nothing: show the current month's figures instead, so the panel is never blank
+  if(!o&&start&&d<start.slice(0,7)){m=curMonth();o=KPI.otifMonth(FEED,m);note=`<div class="sub" style="margin-bottom:10px">The log began on ${fmtDay(start)}, so there is nothing for ${fmtMonth(d)}. Showing <b>${fmtMonth(m)}</b> instead.</div>`;}
+  const isCur=m===curMonth();
   meta.textContent=`Daily log from ${fmtDay(start)} · published ${fmtStamp(FEED.savedAt.otif)} · measured against the promised date the order was first seen with`;
-  if(!o){el.innerHTML=`<div class="empty">No orders closed in ${fmtMonth(d)} in the log${start&&d<start.slice(0,7)?' (it began on '+fmtDay(start)+')':''}.</div>`+(isCur&&open?openHTML(open):'');return;}
+  if(!o){el.innerHTML=`<div class="empty">No orders closed in ${fmtMonth(m)} in the log yet.</div>`+(open?openHTML(open):'');return;}
   const p=x=>x===null||x===undefined?'—':pct(x);
   const brandBox=(label,c,cls)=>`<div class="box"><h4>${label}</h4><div class="big ${c.otif!==null&&c.otif<0.95?'bad':''}">${p(c.otif)}</div><div class="sub"><b>${num(c.ot)}</b> of <b>${num(c.n)}</b> orders on time in full${isCur?' so far':''} · <b>${num(c.late)}</b> late</div></div>`;
-  let h=`<div class="grid3">${brandBox('Tibard',o.T)}${brandBox('Oliver Harvey',o.O)}${brandBox('Group',o.G)}</div>`;
+  let h=note+`<div class="grid3">${brandBox('Tibard',o.T)}${brandBox('Oliver Harvey',o.O)}${brandBox('Group',o.G)}</div>`;
   const bar=(n,tot,cls)=>`<div class="bar"><i class="${cls||''}" style="width:${tot?Math.round(100*n/tot):0}%"></i></div>`;
   // why late: share of the month's late orders, group-wide, with the brand counts
   const whys=KPI.OTIF_WHY_ORDER.filter(w=>(o.G.why[w]||0)>0);
